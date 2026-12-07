@@ -135,6 +135,47 @@ function evaluateLeaveGrant(staff, grant, workDates, today){
            days: r.days, key: r.key, label: LEAVE_GRANT_LABEL[r.key] };
 }
 
+// ------------------------------------------------------------
+// 賃金台帳：1か月分の明細（computePayslipData の結果）から台帳の1列分を作る
+//   時間外＝1日8時間を超えた分、休日労働＝日曜日の勤務、深夜＝22時〜翌5時の勤務（打刻から計算）
+// ------------------------------------------------------------
+function _minsOverlap(a1, a2, b1, b2){ return Math.max(0, Math.min(a2, b2) - Math.max(a1, b1)); }
+function ledgerFromPayslip(d){
+  var over = 0, holiday = 0, night = 0;
+  if(d.manualMins === null){
+    d.dayRows.forEach(function(x){
+      var r = x.record, mins = x.mins || 0;
+      if(!mins) return;
+      over += Math.max(0, mins - 480);
+      if(parseDate(r.date).getDay() === 0) holiday += mins;
+      var out = r.clock_out_actual || r.clock_out_calc;
+      if(r.clock_in_calc && out){
+        var s = timeToMinutes(r.clock_in_calc), e = timeToMinutes(out);
+        if(e < s) e += 1440;
+        night += _minsOverlap(s, e, 0, 300) + _minsOverlap(s, e, 1320, 1740);
+      }
+    });
+  }
+  var wages = {};
+  d.dayRows.forEach(function(x){ if(x.wage) wages[x.wage] = true; });
+  var wl = Object.keys(wages).map(Number).sort(function(a,b){ return a-b; });
+  if(d.staff.type === 'hourly' && !wl.length && d.wageUsed) wl = [d.wageUsed];
+  return {
+    year: d.year, month: d.month, periodStart: monthStartStr(d.year, d.month), periodEnd: monthEndStr(d.year, d.month),
+    workDays: d.workDays, workMins: d.totalMins, overtimeMins: over, holidayMins: holiday, nightMins: night,
+    leaveDays: d.monthUsed || 0, leaveMins: d.leaveMins || 0, wages: wl,
+    grossPay: d.grossPay, basicLabel: d.psType === 'officer' ? '役員報酬' : '基本給',
+    leavePay: d.leavePay || 0, commuteTaxFree: d.commute.taxFree, commuteTaxable: d.commute.taxable,
+    contributionBonus: d.contributionBonus || 0,
+    payItems: d.payItems.map(function(i){ return { name: i.name, amount: i.calc_add === 'sub' ? -(i.amount||0) : (i.amount||0) }; }),
+    totalPay: d.totalPay, taxablePay: d.taxablePay, nontaxablePay: d.nontaxablePay,
+    health: d.health, nursingCare: d.nursingCare, pension: d.pension, childSupport: d.childSupport, empIns: d.empIns,
+    socialIns: d.socialIns, tax: d.tax,
+    dedItems: d.dedItems.map(function(i){ return { name: i.name, amount: i.amount||0 }; }),
+    totalDeduction: d.totalDeduction, netPay: d.netPay
+  };
+}
+
 // 保険料額表の1行から、本人負担額（折半額）を銭単位で求める
 // 表の金額は「.5円」を丸めた値のことがあるため、料率（0.01%単位）を割り出して計算し直す
 function insHalfSen(row){
@@ -406,6 +447,7 @@ if (typeof module !== 'undefined') {
     getMonthlyWorkMinutes: getMonthlyWorkMinutes, calcLeaveBalance: calcLeaveBalance,
     computePayslipData: computePayslipData, monthEndStr: monthEndStr,
     leaveGrantDates: leaveGrantDates, leaveGrantDaysFor: leaveGrantDaysFor, evaluateLeaveGrant: evaluateLeaveGrant, addMonthsStr: addMonthsStr,
+    ledgerFromPayslip: ledgerFromPayslip,
     calcAverageDailyWage: calcAverageDailyWage, leavePayByAverage: leavePayByAverage, monthLeaveSummary: monthLeaveSummary,
     wageAt: wageAt, salaryAt: salaryAt, payValueAt: payValueAt, insHalfSen: insHalfSen, roundHalfDownSen: roundHalfDownSen };
 }

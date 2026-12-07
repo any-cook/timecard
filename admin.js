@@ -252,6 +252,7 @@ async function confirmRetire(){
 
 async function openStaffModal(id){
   editingStaff=null;
+  document.getElementById('staffGender').value='';
   _editingPayHistory=null;
   _payHistoryEditIdx=null;
   document.getElementById('staffPayEffectiveSection').style.display='none';
@@ -303,6 +304,7 @@ async function openStaffModal(id){
       document.getElementById('staffContributionBonus').checked=editingStaff.contribution_bonus||false;
       document.getElementById('staffName').value=editingStaff.name;
       document.getElementById('staffBirthdate').value=editingStaff.birthdate||'';
+      document.getElementById('staffGender').value=editingStaff.gender||'';
       document.getElementById('staffLunchBreak').checked=editingStaff.lunch_break||false;
       document.getElementById('staffLunchStart').value=editingStaff.lunch_start||'12:00';
       document.getElementById('staffLunchEnd').value=editingStaff.lunch_end||'13:00';
@@ -445,6 +447,7 @@ async function saveStaff(){
   }
   Object.assign(record,{
     staff_number:String(staffNumber).trim(),name:name,birthdate:birthdate,
+    gender:document.getElementById('staffGender').value,
     hire_date:document.getElementById('staffHireDate').value,
     payslip_type:document.getElementById('staffPayslipType').value,
     commute_fixed:parseInt(document.getElementById('staffCommuteFixed').value)||0,
@@ -993,7 +996,8 @@ async function confirmPayroll(){
       workDays: d.workDays+'日', workTime: formatWorkTime(d.totalMins),
       payTotal: formatCurrency(d.totalPay), dedTotal: formatCurrency(d.totalDeduction), netPay: formatCurrency(d.netPay),
       payTotalNum: d.totalPay, dedTotalNum: d.totalDeduction, netPayNum: d.netPay,
-      html: built.html, oldHtml: built.oldHtml
+      html: built.html, oldHtml: built.oldHtml,
+      ledger: ledgerFromPayslip(d)   // 賃金台帳用の内訳（確定時点）
     };
   });
   try {
@@ -1418,6 +1422,212 @@ function switchPayslip(mode) {
   document.getElementById('btnPayslipOld').style.background = isNew ? 'var(--surface2)' : 'var(--accent)';
   document.getElementById('btnPayslipOld').style.color = isNew ? 'var(--text)' : '#fff';
 }
+// ============================================================
+// 賃金台帳（支給年ごと：1月支給〜12月支給）
+//   給与明細は翌月支給（12月勤務 → 1月支給）なので、Y年の台帳は Y-1年12月〜Y年11月の勤務分
+// ============================================================
+async function openLedgerModal(){
+  var now = new Date(), cy = now.getFullYear();
+  var ysel = document.getElementById('ledgerYear');
+  ysel.innerHTML = '';
+  for(var y = cy + 1; y >= 2024; y--){ var o = document.createElement('option'); o.value = y; o.textContent = y + '年（1月〜12月支給分）'; if(y === cy) o.selected = true; ysel.appendChild(o); }
+  await refreshLedgerStaffList();
+  openModal('ledgerModal');
+}
+async function refreshLedgerStaffList(){
+  var py = parseInt(document.getElementById('ledgerYear').value);
+  var staff = (await DB.getStaff()).filter(function(s){
+    if(s.type === 'contract') return false;
+    for(var k = 0; k < 12; k++){ var w = _ledgerWorkMonth(py, k + 1); if(isEmployedInMonth(s, w.year, w.month)) return true; }
+    return false;
+  }).sort(function(a,b){ return (parseInt(a.staff_number)||9999) - (parseInt(b.staff_number)||9999); });
+  window._ledgerStaff = staff;
+  document.getElementById('ledgerStaffList').innerHTML = staff.length ? staff.map(function(s){
+    return '<label class="print-staff-item"><input type="checkbox" class="ledger-staff-chk" value="'+s.id+'" checked> '+s.name+(s.is_active?'':'（退職）')+'</label>';
+  }).join('') : '<p style="color:var(--text-muted);">この年に在籍したスタッフがいません</p>';
+}
+function ledgerSelectAll(on){ document.querySelectorAll('.ledger-staff-chk').forEach(function(c){ c.checked = on; }); }
+function _ledgerWorkMonth(payYear, payMonth){ return payMonth === 1 ? { year: payYear - 1, month: 12 } : { year: payYear, month: payMonth - 1 }; }
+
+// 1人分・1年分の台帳データ
+var _ledgerConfirmedCache = {};
+async function buildLedgerFor(staff, payYear){
+  var today = todayStr(), cols = [];
+  for(var pm = 1; pm <= 12; pm++){
+    var w = _ledgerWorkMonth(payYear, pm), col = { payMonth: pm, workYear: w.year, workMonth: w.month, data: null, source: '' };
+    cols.push(col);
+    if(monthStartStr(w.year, w.month) > today || !isEmployedInMonth(staff, w.year, w.month)) continue;
+    var key = w.year + '-' + w.month;
+    if(!(key in _ledgerConfirmedCache)) _ledgerConfirmedCache[key] = await DB.getPayrollConfirmed(w.year, w.month);
+    var c = _ledgerConfirmedCache[key], cd = c && c.staffData ? c.staffData[staff.id] : null;
+    if(c && c.staffData && !cd) continue;          // 確定済みの月に含まれていない人は支給なし
+    if(cd && cd.ledger){ col.data = cd.ledger; col.source = 'confirmed'; continue; }
+    var ctx = await getPayrollContextCached(w.year, w.month);
+    var st = ctx.staff.find(function(x){ return x.id === staff.id; }) || staff;
+    var d = await computeForStaff(ctx, st);
+    if(!d.totalPay && !d.workDays) continue;
+    col.data = ledgerFromPayslip(d);
+    col.source = cd ? 'recalc' : 'live';           // 確定済みだが内訳が無い古い確定 → 再計算
+  }
+  return cols;
+}
+
+// 台帳の行の定義を作る（その人の1年分に出てくる項目だけ）
+function _ledgerRows(staff, cols){
+  var has = function(f){ return cols.some(function(c){ return c.data && f(c.data); }); };
+  var names = function(key){ var n = []; cols.forEach(function(c){ if(c.data) c.data[key].forEach(function(i){ if(n.indexOf(i.name) < 0) n.push(i.name); }); }); return n; };
+  var tm = function(v){ return v ? formatWorkTime(v) : '0時間'; };
+  var R = [];
+  R.push({ label:'賃金計算期間', fmt:function(d){ return Number(d.periodStart.slice(5,7))+'/1〜'+Number(d.periodEnd.slice(5,7))+'/'+Number(d.periodEnd.slice(8,10)); }, noTotal:true, group:'勤怠' });
+  R.push({ label:'労働日数', val:function(d){ return d.workDays; }, unit:'日', group:'勤怠' });
+  R.push({ label:'労働時間数', val:function(d){ return d.workMins; }, time:true, group:'勤怠' });
+  R.push({ label:'時間外労働時間数', val:function(d){ return d.overtimeMins; }, time:true, group:'勤怠' });
+  R.push({ label:'休日労働時間数', val:function(d){ return d.holidayMins; }, time:true, group:'勤怠' });
+  R.push({ label:'深夜労働時間数', val:function(d){ return d.nightMins; }, time:true, group:'勤怠' });
+  R.push({ label:'有休取得日数', val:function(d){ return d.leaveDays; }, unit:'日', group:'勤怠' });
+  if(staff.type === 'hourly') R.push({ label:'時給', fmt:function(d){ return (d.wages||[]).map(numFmt).join('→') || '-'; }, noTotal:true, group:'支給' });
+  var basic = cols.find(function(c){ return c.data; });
+  R.push({ label: basic ? basic.data.basicLabel : '基本給', val:function(d){ return d.grossPay; }, money:true, group:'支給' });
+  if(has(function(d){ return d.leavePay; })) R.push({ label:'有休手当', val:function(d){ return d.leavePay; }, money:true, group:'支給' });
+  R.push({ label:'非課税通勤費', val:function(d){ return d.commuteTaxFree; }, money:true, group:'支給' });
+  if(has(function(d){ return d.commuteTaxable; })) R.push({ label:'課税通勤費', val:function(d){ return d.commuteTaxable; }, money:true, group:'支給' });
+  if(has(function(d){ return d.contributionBonus; })) R.push({ label:'貢献手当', val:function(d){ return d.contributionBonus; }, money:true, group:'支給' });
+  names('payItems').forEach(function(n){ R.push({ label:n, val:function(d){ var i = d.payItems.find(function(x){ return x.name === n; }); return i ? i.amount : 0; }, money:true, group:'支給' }); });
+  R.push({ label:'支給合計', val:function(d){ return d.totalPay; }, money:true, strong:true, group:'支給' });
+  R.push({ label:'健康保険料', val:function(d){ return d.health; }, money:true, group:'控除' });
+  R.push({ label:'介護保険料', val:function(d){ return d.nursingCare; }, money:true, group:'控除' });
+  R.push({ label:'厚生年金保険', val:function(d){ return d.pension; }, money:true, group:'控除' });
+  R.push({ label:'子育て支援金', val:function(d){ return d.childSupport; }, money:true, group:'控除' });
+  R.push({ label:'雇用保険料', val:function(d){ return d.empIns; }, money:true, group:'控除' });
+  R.push({ label:'所得税', val:function(d){ return d.tax; }, money:true, group:'控除' });
+  names('dedItems').forEach(function(n){ R.push({ label:n, val:function(d){ var i = d.dedItems.find(function(x){ return x.name === n; }); return i ? i.amount : 0; }, money:true, group:'控除' }); });
+  R.push({ label:'控除合計', val:function(d){ return d.totalDeduction; }, money:true, strong:true, group:'控除' });
+  R.push({ label:'差引支給額', val:function(d){ return d.netPay; }, money:true, strong:true, group:'差引' });
+  R.push({ label:'課税支給額', val:function(d){ return d.taxablePay; }, money:true, group:'参考' });
+  R.forEach(function(r){
+    r.cell = function(d){ if(!d) return ''; if(r.fmt) return r.fmt(d); var v = r.val(d); if(r.time) return tm(v); if(r.money) return (v < 0 ? '▲' : '') + numFmt(Math.abs(v)); return v + (r.unit || ''); };
+    r.total = function(){ if(r.noTotal) return ''; var t = 0; cols.forEach(function(c){ if(c.data) t += r.val(c.data) || 0; }); if(r.time) return tm(t); if(r.money) return (t < 0 ? '▲' : '') + numFmt(Math.abs(t)); return (Math.round(t*100)/100) + (r.unit || ''); };
+    r.raw = function(d){ if(!d) return ''; if(r.fmt) return r.fmt(d); var v = r.val(d); if(r.time) return (Math.round(v/60*100)/100); return v; };
+    r.rawTotal = function(){ if(r.noTotal) return ''; var t = 0; cols.forEach(function(c){ if(c.data) t += r.val(c.data) || 0; }); return r.time ? Math.round(t/60*100)/100 : Math.round(t*100)/100; };
+  });
+  return R;
+}
+function _genderLabel(g){ return g === 'male' ? '男' : g === 'female' ? '女' : '（未登録）'; }
+
+function ledgerHtml(staff, payYear, cols, settings){
+  var R = _ledgerRows(staff, cols);
+  var anyRecalc = cols.some(function(c){ return c.source === 'recalc' || c.source === 'live'; });
+  var h = '<div class="ledger-sheet">';
+  h += '<div class="ledger-head"><div class="ledger-title">賃 金 台 帳　'+payYear+'年（1月〜12月支給分）</div><div class="ledger-company">'+((settings&&settings.company)||'合同会社エニクック')+'</div></div>';
+  h += '<table class="ledger-info"><tr>'+
+    '<th>登録番号</th><td>'+(staff.staff_number||'-')+'</td><th>氏名</th><td class="ledger-name">'+staff.name+'</td><th>性別</th><td>'+_genderLabel(staff.gender)+'</td>'+
+    '<th>種別</th><td>'+staffTypeLabel(staff.type)+'</td><th>生年月日</th><td>'+(staff.birthdate?_ymdJP(staff.birthdate):'-')+'</td>'+
+    '<th>入社日</th><td>'+(staff.hire_date?_ymdJP(staff.hire_date):'-')+'</td>'+(staff.retire_date?'<th>退職日</th><td>'+_ymdJP(staff.retire_date)+'</td>':'')+'</tr></table>';
+  h += '<table class="ledger-table"><thead><tr><th class="ledger-label">項目</th>';
+  cols.forEach(function(c){ h += '<th>'+c.payMonth+'月支給'+(c.source==='recalc'||c.source==='live'?'<span class="ledger-mark">※</span>':'')+'<br><span class="ledger-sub">'+c.workMonth+'月勤務</span></th>'; });
+  h += '<th class="ledger-total">合計</th></tr></thead><tbody>';
+  var lastGroup = '';
+  R.forEach(function(r){
+    var cls = (r.strong ? 'ledger-strong ' : '') + (r.group !== lastGroup ? 'ledger-group-start' : '');
+    h += '<tr class="'+cls+'"><th class="ledger-label">'+(r.group !== lastGroup ? '<span class="ledger-group">'+r.group+'</span>' : '')+r.label+'</th>';
+    cols.forEach(function(c){ h += '<td>'+r.cell(c.data)+'</td>'; });
+    h += '<td class="ledger-total">'+r.total()+'</td></tr>';
+    lastGroup = r.group;
+  });
+  h += '</tbody></table>';
+  h += '<div class="ledger-foot">時間外労働＝1日8時間を超えた時間、休日労働＝日曜日の勤務時間、深夜労働＝22時〜翌5時の勤務時間（いずれも打刻から計算。月次入力で時間数を入れた月は0）。'+
+    (anyRecalc ? '<br>※ 未確定の月、または内訳を保存する前に確定した月です。現在のデータで計算した金額のため、給与確定時の金額と異なる場合があります。' : '')+'</div>';
+  h += '</div>';
+  return h;
+}
+
+function ledgerPrintCss(){
+  return '@page{size:A4 landscape;margin:8mm;}' +
+    'body{font-family:"Noto Sans JP",sans-serif;color:#222;margin:0;}' +
+    '.ledger-sheet{page-break-after:always;break-after:page;}' +
+    '.ledger-sheet:last-child{page-break-after:auto;break-after:auto;}' +
+    '.ledger-head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:4px;}' +
+    '.ledger-title{font-size:15px;font-weight:900;letter-spacing:.1em;}' +
+    '.ledger-company{font-size:11px;font-weight:700;}' +
+    '.ledger-info{border-collapse:collapse;width:100%;margin-bottom:4px;font-size:9.5px;}' +
+    '.ledger-info th{background:#eee;border:1px solid #999;padding:2px 4px;font-weight:700;white-space:nowrap;}' +
+    '.ledger-info td{border:1px solid #999;padding:2px 6px;white-space:nowrap;}' +
+    '.ledger-info .ledger-name{font-weight:900;font-size:11px;}' +
+    '.ledger-table{border-collapse:collapse;width:100%;font-size:8.6px;table-layout:fixed;}' +
+    '.ledger-table th,.ledger-table td{border:1px solid #aaa;padding:1.6px 3px;}' +
+    '.ledger-table thead th{background:#e8e8e8;font-weight:700;text-align:center;line-height:1.2;}' +
+    '.ledger-table td{text-align:right;white-space:nowrap;overflow:hidden;}' +
+    '.ledger-table .ledger-label{text-align:left;width:92px;background:#f6f6f6;font-weight:700;white-space:nowrap;}' +
+    '.ledger-table .ledger-total{background:#f0f0f0;font-weight:700;width:62px;}' +
+    '.ledger-group{display:inline-block;font-size:7px;background:#555;color:#fff;border-radius:2px;padding:0 3px;margin-right:3px;}' +
+    '.ledger-group-start th,.ledger-group-start td{border-top:1.6px solid #555;}' +
+    '.ledger-strong td,.ledger-strong th{font-weight:900;background:#f3f3f3;}' +
+    '.ledger-sub{font-weight:400;font-size:7.5px;color:#555;}' +
+    '.ledger-mark{color:#c00;}' +
+    '.ledger-foot{font-size:7.5px;color:#555;margin-top:3px;line-height:1.5;}';
+}
+
+async function _collectLedgers(){
+  var py = parseInt(document.getElementById('ledgerYear').value);
+  var ids = Array.from(document.querySelectorAll('.ledger-staff-chk:checked')).map(function(c){ return c.value; });
+  if(!ids.length){ showToast('スタッフを選んでください','error'); return null; }
+  var staff = (window._ledgerStaff||[]).filter(function(s){ return ids.indexOf(s.id) >= 0; });
+  _ledgerConfirmedCache = {};
+  var st = document.getElementById('ledgerStatus');
+  var out = [];
+  for(var i = 0; i < staff.length; i++){
+    st.textContent = '作成中... ' + staff[i].name + '（' + (i+1) + '/' + staff.length + '）';
+    out.push({ staff: staff[i], cols: await buildLedgerFor(staff[i], py) });
+  }
+  st.textContent = '';
+  return { payYear: py, list: out };
+}
+
+async function printLedger(){
+  var btn = document.getElementById('btnLedgerPrint'); btn.disabled = true;
+  try {
+    var r = await _collectLedgers(); if(!r) return;
+    var settings = await getPayslipSettings();
+    var body = r.list.map(function(x){ return ledgerHtml(x.staff, r.payYear, x.cols, settings); }).join('');
+    var w = window.open('', '_blank', 'width=1200,height=800');
+    if(!w){ showToast('ポップアップがブロックされました。ブラウザの設定で許可してください','error'); return; }
+    w.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>賃金台帳 '+r.payYear+'年</title>'+
+      '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">'+
+      '<style>'+ledgerPrintCss()+'</style></head><body>'+body+'</body></html>');
+    w.document.close(); w.focus();
+    setTimeout(function(){ w.print(); }, 800);
+  } catch(e){ console.error(e); showToast('賃金台帳の作成でエラーが発生しました: '+e.message,'error'); }
+  finally { btn.disabled = false; document.getElementById('ledgerStatus').textContent = ''; }
+}
+
+async function downloadLedgerCsv(){
+  var btn = document.getElementById('btnLedgerCsv'); btn.disabled = true;
+  try {
+    var r = await _collectLedgers(); if(!r) return;
+    var q = function(v){ v = (v === null || v === undefined) ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v; };
+    var lines = [];
+    r.list.forEach(function(x, idx){
+      var s = x.staff, R = _ledgerRows(s, x.cols);
+      if(idx) lines.push('');
+      lines.push(['賃金台帳', r.payYear + '年（1月〜12月支給分）'].map(q).join(','));
+      lines.push(['登録番号', s.staff_number||'', '氏名', s.name, '性別', _genderLabel(s.gender), '種別', staffTypeLabel(s.type), '入社日', s.hire_date||'', '退職日', s.retire_date||''].map(q).join(','));
+      lines.push(['項目'].concat(x.cols.map(function(c){ return c.payMonth + '月支給（' + c.workMonth + '月勤務）' + (c.source==='recalc'||c.source==='live' ? '※' : ''); }), ['合計']).map(q).join(','));
+      R.forEach(function(row){
+        lines.push([row.label + (row.time ? '（時間）' : '')].concat(x.cols.map(function(c){ return row.raw(c.data); }), [row.rawTotal()]).map(q).join(','));
+      });
+    });
+    var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'wage-ledger_' + r.payYear + '.csv';   // 日本語名だと保存名が崩れるブラウザがあるため英数字
+    a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    showToast('CSVをダウンロードしました');
+  } catch(e){ console.error(e); showToast('CSVの作成でエラーが発生しました: '+e.message,'error'); }
+  finally { btn.disabled = false; document.getElementById('ledgerStatus').textContent = ''; }
+}
+
 // 給与明細の印刷用スタイル
 function payslipPrintCss(){
   return ''+

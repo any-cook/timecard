@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="theme-color" content="#ff7043">
-  <link rel="stylesheet" href="admin.css?v=20261130">
+  <link rel="stylesheet" href="admin.css?v=20261207">
   <style>
     .collapsible-header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);cursor:pointer;user-select:none;margin-bottom:4px;transition:background .15s}
     .collapsible-header:hover{background:#ffe9dc}
@@ -199,6 +199,7 @@
           <button class="btn btn-secondary" onclick="openMonthlyInputModal()">✏️ 月次入力</button>
         <button class="btn btn-secondary" onclick="syncAllPayroll()">🔄 全員の明細を更新</button>
         <button class="btn btn-secondary" onclick="openPayslipPrintModal()">🖨️ 明細を印刷</button>
+        <button class="btn btn-secondary" onclick="openLedgerModal()">📒 賃金台帳</button>
         <button class="btn btn-success" id="btnConfirmPayroll" onclick="confirmPayroll()" style="display:none;">🔒 給与を確定する</button>
         <button class="btn btn-danger" id="btnUnconfirmPayroll" onclick="unconfirmPayroll()" style="display:none;">🔓 確定を解除する</button>
         </div>
@@ -466,6 +467,7 @@
           <div class="form-group"><label class="form-label">登録番号 *<span style="font-size:.75rem;font-weight:400;color:var(--text-muted);margin-left:8px;">打刻時に使用</span></label><input type="text" id="staffNumber" class="form-input" placeholder="例: 001" maxlength="4" style="font-size:1.3rem;font-weight:700;letter-spacing:.15em;"></div>
           <div class="form-group full"><label class="form-label">氏名 *</label><input type="text" id="staffName" class="form-input" placeholder="例: 田中 太郎" maxlength="30"></div>
           <div class="form-group"><label class="form-label">生年月日</label><input type="date" id="staffBirthdate" class="form-input" onchange="updateNursingCareStatus()"></div>
+          <div class="form-group"><label class="form-label">性別<span style="font-size:.72rem;font-weight:400;color:var(--text-muted);margin-left:6px;">賃金台帳に記載</span></label><select id="staffGender" class="form-input"><option value="">未登録</option><option value="male">男</option><option value="female">女</option></select></div>
           <div class="form-group"><label class="form-label">入社日</label><input type="date" id="staffHireDate" class="form-input"></div>
           <div class="form-group"><label class="form-label">年齢・介護保険区分</label>
             <div id="nursingCareStatus" style="padding:8px 12px;border-radius:8px;font-size:.875rem;background:#f1f5f9;color:var(--text-muted);">生年月日を入力すると自動判定</div>
@@ -783,6 +785,33 @@
     </div>
   </div>
 
+  <!-- モーダル: 賃金台帳 -->
+  <div class="modal-overlay" id="ledgerModal">
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-header">
+        <h3 class="modal-title">📒 賃金台帳</h3>
+        <button class="modal-close" onclick="closeModal('ledgerModal')">✕</button>
+      </div>
+      <div class="form-label" style="margin-bottom:6px;">対象の年（支給日の年）</div>
+      <select id="ledgerYear" class="form-input" onchange="refreshLedgerStaffList()"></select>
+      <p style="font-size:.74rem;color:var(--text-muted);margin-top:4px;">例：2026年 ＝ 2026年1月〜12月に支給した給与（2025年12月〜2026年11月勤務分）</p>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px;">
+        <span class="form-label" style="margin:0;">スタッフ</span>
+        <span style="display:flex;gap:6px;">
+          <button type="button" class="btn-sm btn-edit" onclick="ledgerSelectAll(true)">全員</button>
+          <button type="button" class="btn-sm btn-secondary" onclick="ledgerSelectAll(false)">全解除</button>
+        </span>
+      </div>
+      <div id="ledgerStaffList" class="print-staff-list"></div>
+      <p id="ledgerStatus" style="font-size:.8rem;color:var(--accent-h);font-weight:700;margin-top:10px;min-height:1em;"></p>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeModal('ledgerModal')">閉じる</button>
+        <button class="btn btn-secondary" id="btnLedgerCsv" onclick="downloadLedgerCsv()">⬇️ CSV（Excel）</button>
+        <button class="btn btn-primary" id="btnLedgerPrint" onclick="printLedger()">🖨️ 印刷・PDF</button>
+      </div>
+    </div>
+  </div>
+
   <!-- モーダル: 給与明細 まとめて印刷 -->
   <div class="modal-overlay" id="payslipPrintModal">
     <div class="modal-card" style="max-width:480px;">
@@ -997,12 +1026,12 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
-  <script src="config.js?v=20261130"></script>
-  <script src="utils.js?v=20261130"></script>
-  <script src="holidays.js?v=20261130"></script>
-  <script src="demo-data.js?v=20261130"></script>
-  <script src="payroll.js?v=20261130"></script>
-  <script src="admin.js?v=20261130"></script>
+  <script src="config.js?v=20261207"></script>
+  <script src="utils.js?v=20261207"></script>
+  <script src="holidays.js?v=20261207"></script>
+  <script src="demo-data.js?v=20261207"></script>
+  <script src="payroll.js?v=20261207"></script>
+  <script src="admin.js?v=20261207"></script>
   <script>
     if (DEMO_MODE) { document.getElementById('demoBanner').style.display='block'; initDemoData(); }
     initAuth();
