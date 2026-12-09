@@ -1667,14 +1667,14 @@ function payslipPrintCss(){
     '.payslip-info{display:flex;flex-wrap:wrap;gap:8px 20px;margin-bottom:16px;font-size:.82rem;}' +
     '.payslip-summary{margin-top:16px;border:1px solid #ddd;border-radius:8px;padding:16px;}' +
     
-    '@page{size:A4 portrait;margin:8mm;}' +
-    '.print-sheet{page-break-after:always;break-after:page;}' +
+    /* 用紙の余白は0にして、紙の大きさ（210×297mm）にぴったり合わせる */
+    '@page{size:A4 portrait;margin:0;}' +
+    'html,body{margin:0;padding:0;}' +
+    '.print-sheet{width:210mm;height:297mm;box-sizing:border-box;overflow:hidden;page-break-after:always;break-after:page;}' +
     '.print-sheet:last-child{page-break-after:auto;break-after:auto;}' +
-    /* 1枚に2名：上下に半分ずつ */
-    '.print-sheet.two{height:279mm;display:flex;flex-direction:column;}' +
-    '.print-sheet.two .print-slot{height:50%;box-sizing:border-box;padding:2mm 0;overflow:hidden;}' +
-    '.print-sheet.two .print-slot:first-child{border-bottom:1px dashed #999;padding-bottom:4mm;}' +
-    '.print-sheet.two .print-slot:last-child{padding-top:5mm;}' +
+    '.print-sheet:not(.two){padding:10mm 12mm;}' +
+    /* 1枚に2名：用紙をちょうど半分（148.5mm）ずつに分け、上下とも同じ余白・同じ大きさ。区切り線なし */
+    '.print-sheet.two .print-slot{height:148.5mm;box-sizing:border-box;padding:9mm 12mm;overflow:hidden;}' +
     '.print-sheet.two .ps-wrap{font-size:.72rem !important;max-width:100%;}' +
     '.print-sheet.two .ps-title{font-size:.95rem;margin-bottom:5px;}' +
     '.print-sheet.two .ps-meta{margin-bottom:5px;padding-bottom:3px;}' +
