@@ -1469,6 +1469,14 @@ async function buildLedgerFor(staff, payYear){
     col.data = ledgerFromPayslip(d);
     col.source = cd ? 'recalc' : 'live';           // 確定済みだが内訳が無い古い確定 → 再計算
   }
+  // 賞与（その年に支給したもの）
+  var bonuses = (window._ledgerBonuses || []).filter(function(b){ return b.pay_date && Number(b.pay_date.slice(0,4)) === payYear; })
+    .sort(function(a,b){ return a.pay_date < b.pay_date ? -1 : 1; });
+  bonuses.forEach(function(b){
+    var it = b.items && b.items[staff.id];
+    if(!it || !it.result || !(it.amount > 0)) return;
+    cols.push({ isBonus: true, label: (b.title||'賞与'), payDate: b.pay_date, data: ledgerFromBonus(Object.assign({ payDate: b.pay_date, amount: it.amount }, it.result), b.title), source: 'bonus' });
+  });
   return cols;
 }
 
@@ -1478,7 +1486,7 @@ function _ledgerRows(staff, cols){
   var names = function(key){ var n = []; cols.forEach(function(c){ if(c.data) c.data[key].forEach(function(i){ if(n.indexOf(i.name) < 0) n.push(i.name); }); }); return n; };
   var tm = function(v){ return v ? formatWorkTime(v) : '0時間'; };
   var R = [];
-  R.push({ label:'賃金計算期間', fmt:function(d){ return Number(d.periodStart.slice(5,7))+'/1〜'+Number(d.periodEnd.slice(5,7))+'/'+Number(d.periodEnd.slice(8,10)); }, noTotal:true, group:'勤怠' });
+  R.push({ label:'賃金計算期間', fmt:function(d){ if(d.isBonus) return '支給日 '+Number(d.payDate.slice(5,7))+'/'+Number(d.payDate.slice(8,10)); return Number(d.periodStart.slice(5,7))+'/1〜'+Number(d.periodEnd.slice(5,7))+'/'+Number(d.periodEnd.slice(8,10)); }, noTotal:true, group:'勤怠' });
   R.push({ label:'労働日数', val:function(d){ return d.workDays; }, unit:'日', group:'勤怠' });
   R.push({ label:'労働時間数', val:function(d){ return d.workMins; }, time:true, group:'勤怠' });
   R.push({ label:'時間外労働時間数', val:function(d){ return d.overtimeMins; }, time:true, group:'勤怠' });
@@ -1489,6 +1497,7 @@ function _ledgerRows(staff, cols){
   var basic = cols.find(function(c){ return c.data; });
   R.push({ label: basic ? basic.data.basicLabel : '基本給', val:function(d){ return d.grossPay; }, money:true, group:'支給' });
   if(has(function(d){ return d.leavePay; })) R.push({ label:'有休手当', val:function(d){ return d.leavePay; }, money:true, group:'支給' });
+  if(has(function(d){ return d.bonusAmount; })) R.push({ label:'賞与', val:function(d){ return d.bonusAmount || 0; }, money:true, group:'支給' });
   R.push({ label:'非課税通勤費', val:function(d){ return d.commuteTaxFree; }, money:true, group:'支給' });
   if(has(function(d){ return d.commuteTaxable; })) R.push({ label:'課税通勤費', val:function(d){ return d.commuteTaxable; }, money:true, group:'支給' });
   if(has(function(d){ return d.contributionBonus; })) R.push({ label:'貢献手当', val:function(d){ return d.contributionBonus; }, money:true, group:'支給' });
@@ -1524,7 +1533,9 @@ function ledgerHtml(staff, payYear, cols, settings){
     '<th>種別</th><td>'+staffTypeLabel(staff.type)+'</td><th>生年月日</th><td>'+(staff.birthdate?_ymdJP(staff.birthdate):'-')+'</td>'+
     '<th>入社日</th><td>'+(staff.hire_date?_ymdJP(staff.hire_date):'-')+'</td>'+(staff.retire_date?'<th>退職日</th><td>'+_ymdJP(staff.retire_date)+'</td>':'')+'</tr></table>';
   h += '<table class="ledger-table"><thead><tr><th class="ledger-label">項目</th>';
-  cols.forEach(function(c){ h += '<th>'+c.payMonth+'月支給'+(c.source==='recalc'||c.source==='live'?'<span class="ledger-mark">※</span>':'')+'<br><span class="ledger-sub">'+c.workMonth+'月勤務</span></th>'; });
+  cols.forEach(function(c){
+    if(c.isBonus){ h += '<th class="ledger-bonus">'+c.label+'<br><span class="ledger-sub">'+Number(c.payDate.slice(5,7))+'/'+Number(c.payDate.slice(8,10))+'支給</span></th>'; return; }
+    h += '<th>'+c.payMonth+'月支給'+(c.source==='recalc'||c.source==='live'?'<span class="ledger-mark">※</span>':'')+'<br><span class="ledger-sub">'+c.workMonth+'月勤務</span></th>'; });
   h += '<th class="ledger-total">合計</th></tr></thead><tbody>';
   var lastGroup = '';
   R.forEach(function(r){
@@ -1564,6 +1575,7 @@ function ledgerPrintCss(){
     '.ledger-strong td,.ledger-strong th{font-weight:900;background:#f3f3f3;}' +
     '.ledger-sub{font-weight:400;font-size:7.5px;color:#555;}' +
     '.ledger-mark{color:#c00;}' +
+    '.ledger-table thead th.ledger-bonus{background:#fde7d6;}' +
     '.ledger-foot{font-size:7.5px;color:#555;margin-top:3px;line-height:1.5;}';
 }
 
@@ -1573,6 +1585,7 @@ async function _collectLedgers(){
   if(!ids.length){ showToast('スタッフを選んでください','error'); return null; }
   var staff = (window._ledgerStaff||[]).filter(function(s){ return ids.indexOf(s.id) >= 0; });
   _ledgerConfirmedCache = {};
+  window._ledgerBonuses = await DB.getBonuses().catch(function(){ return []; });
   var st = document.getElementById('ledgerStatus');
   var out = [];
   for(var i = 0; i < staff.length; i++){
@@ -1611,7 +1624,7 @@ async function downloadLedgerCsv(){
       if(idx) lines.push('');
       lines.push(['賃金台帳', r.payYear + '年（1月〜12月支給分）'].map(q).join(','));
       lines.push(['登録番号', s.staff_number||'', '氏名', s.name, '性別', _genderLabel(s.gender), '種別', staffTypeLabel(s.type), '入社日', s.hire_date||'', '退職日', s.retire_date||''].map(q).join(','));
-      lines.push(['項目'].concat(x.cols.map(function(c){ return c.payMonth + '月支給（' + c.workMonth + '月勤務）' + (c.source==='recalc'||c.source==='live' ? '※' : ''); }), ['合計']).map(q).join(','));
+      lines.push(['項目'].concat(x.cols.map(function(c){ return c.isBonus ? c.label + '（' + c.payDate + '支給）' : c.payMonth + '月支給（' + c.workMonth + '月勤務）' + (c.source==='recalc'||c.source==='live' ? '※' : ''); }), ['合計']).map(q).join(','));
       R.forEach(function(row){
         lines.push([row.label + (row.time ? '（時間）' : '')].concat(x.cols.map(function(c){ return row.raw(c.data); }), [row.rawTotal()]).map(q).join(','));
       });
@@ -1626,6 +1639,188 @@ async function downloadLedgerCsv(){
     showToast('CSVをダウンロードしました');
   } catch(e){ console.error(e); showToast('CSVの作成でエラーが発生しました: '+e.message,'error'); }
   finally { btn.disabled = false; document.getElementById('ledgerStatus').textContent = ''; }
+}
+
+// ============================================================
+// 賞与
+// ============================================================
+var _bonusState = null; // { id, payDate, title, staff:[], items:{sid:{amount, override_tax, result}}, prevCache:{} }
+function _ymdStr(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function _defaultBonusTitle(ds){ var m = Number(ds.slice(5,7)); return (m >= 10 || m <= 2) ? '冬季賞与' : (m >= 5 && m <= 8 ? '夏季賞与' : '賞与'); }
+async function openBonusModal(){
+  var list = await DB.getBonuses().catch(function(){ return []; });
+  list.sort(function(a,b){ return a.id < b.id ? 1 : -1; });
+  window._bonusList = list;
+  var sel = document.getElementById('bonusSelect');
+  sel.innerHTML = '<option value="">＋ 新しい賞与を作成</option>' + list.map(function(b){ return '<option value="'+b.id+'">'+_ymdJP(b.pay_date)+'支給　'+(b.title||'賞与')+'</option>'; }).join('');
+  sel.value = '';
+  openModal('bonusModal');
+  await loadBonusForm('');
+}
+async function loadBonusForm(id){
+  var b = id ? (window._bonusList||[]).find(function(x){ return x.id === id; }) : null;
+  var pd = b ? b.pay_date : (function(){ var t = new Date(); var d = new Date(t.getFullYear(), t.getMonth(), 10); if(d < t) d = new Date(t.getFullYear(), t.getMonth()+1, 10); return _ymdStr(d); })();
+  document.getElementById('bonusPayDate').value = pd;
+  document.getElementById('bonusTitle').value = b ? (b.title||'賞与') : _defaultBonusTitle(pd);
+  document.getElementById('btnBonusDelete').style.display = b ? 'inline-flex' : 'none';
+  _bonusState = { id: id || null, items: JSON.parse(JSON.stringify((b && b.items) || {})), prevCache: {} };
+  await rebuildBonusTable();
+}
+async function onBonusDateChange(){
+  var pd = document.getElementById('bonusPayDate').value;
+  if(!_bonusState.id) document.getElementById('bonusTitle').value = _defaultBonusTitle(pd || todayStr());
+  _bonusState.prevCache = {};
+  await rebuildBonusTable();
+}
+async function rebuildBonusTable(){
+  var pd = document.getElementById('bonusPayDate').value;
+  var tb = document.getElementById('bonusTableBody');
+  if(!pd){ tb.innerHTML = '<tr><td colspan="7" class="empty-cell">支給日を入力してください</td></tr>'; return; }
+  var py = Number(pd.slice(0,4)), pm = Number(pd.slice(5,7));
+  var staff = (await DB.getStaff()).filter(function(s){ return s.type !== 'contract' && (isEmployedInMonth(s, py, pm) || _bonusState.items[s.id]); })
+    .sort(function(a,b){ return (parseInt(a.staff_number)||9999) - (parseInt(b.staff_number)||9999); });
+  _bonusState.staff = staff;
+  tb.innerHTML = staff.map(function(s){
+    var it = _bonusState.items[s.id] || {};
+    return '<tr data-sid="'+s.id+'"><td><strong>'+s.name+'</strong><div style="font-size:.68rem;color:var(--text-muted);">'+staffTypeLabel(s.type)+'・'+(s.tax_type==='otsu'?'乙欄':'甲欄 扶養'+(s.dependents||0)+'人')+'</div></td>'+
+      '<td><input type="number" class="bonus-amount" data-sid="'+s.id+'" min="0" step="1000" value="'+(it.amount||'')+'" placeholder="0" oninput="scheduleBonusCalc()" style="width:120px;text-align:right;"></td>'+
+      '<td><input type="number" class="bonus-tax" data-sid="'+s.id+'" min="0" value="'+(it.override_tax!=null?it.override_tax:'')+'" placeholder="自動" oninput="scheduleBonusCalc()" style="width:90px;text-align:right;"></td>'+
+      '<td id="bz-soc-'+s.id+'" style="text-align:right;">-</td><td id="bz-tax-'+s.id+'" style="text-align:right;">-</td><td id="bz-net-'+s.id+'" style="text-align:right;font-weight:900;color:var(--accent);">-</td>'+
+      '<td><button class="btn-sm btn-edit" onclick="showBonusSlip(\''+s.id+'\')">📄</button></td></tr>';
+  }).join('') || '<tr><td colspan="7" class="empty-cell">対象のスタッフがいません</td></tr>';
+  await calcBonusAll();
+}
+var _bonusCalcTimer = null;
+function scheduleBonusCalc(){ clearTimeout(_bonusCalcTimer); _bonusCalcTimer = setTimeout(calcBonusAll, 400); }
+// 前月（賞与を支給する月の前月）に支払った給与の、社会保険料等控除後の金額
+async function bonusPrevNet(staff, payDate){
+  if(staff.id in _bonusState.prevCache) return _bonusState.prevCache[staff.id];
+  var py = Number(payDate.slice(0,4)), pm = Number(payDate.slice(5,7)), wy = py, wm = pm - 2;
+  while(wm <= 0){ wm += 12; wy--; }
+  var v = 0, src = '';
+  try {
+    var c = await DB.getPayrollConfirmed(wy, wm), cd = c && c.staffData ? c.staffData[staff.id] : null;
+    if(cd && cd.ledger){ v = cd.ledger.taxablePay - cd.ledger.socialIns; src = 'confirmed'; }
+    else if(isEmployedInMonth(staff, wy, wm)){
+      var ctx = await getPayrollContextCached(wy, wm);
+      var st = ctx.staff.find(function(x){ return x.id === staff.id; }) || staff;
+      var d = await computeForStaff(ctx, st);
+      v = d.taxablePay - d.socialIns; src = 'calc';
+    }
+  } catch(e){ console.warn('前月給与の取得に失敗', e); }
+  var r = { net: Math.max(0, v), workYear: wy, workMonth: wm, src: src };
+  _bonusState.prevCache[staff.id] = r;
+  return r;
+}
+// 同じ年度（4月〜翌3月）に支給済みの標準賞与額（健康保険の年間上限573万円の判定用）
+function bonusYtdHealthStd(staffId, payDate){
+  var py = Number(payDate.slice(0,4)), pm = Number(payDate.slice(5,7)), fy = pm >= 4 ? py : py - 1;
+  var from = fy + '-04-01';
+  return (window._bonusList||[]).filter(function(b){ return b.id !== _bonusState.id && b.pay_date >= from && b.pay_date < payDate; })
+    .reduce(function(sum, b){ var it = b.items && b.items[staffId]; return sum + (it && it.result ? (it.result.healthStd||0) : 0); }, 0);
+}
+async function calcBonusAll(){
+  var pd = document.getElementById('bonusPayDate').value;
+  if(!pd || !_bonusState.staff) return;
+  var py = Number(pd.slice(0,4)), pm = Number(pd.slice(5,7));
+  var ctx = await getPayrollContextCached(py, pm);
+  var sum = { amount:0, soc:0, tax:0, net:0, n:0 };
+  for(var i = 0; i < _bonusState.staff.length; i++){
+    var s = _bonusState.staff[i];
+    var amtEl = document.querySelector('.bonus-amount[data-sid="'+s.id+'"]'), taxEl = document.querySelector('.bonus-tax[data-sid="'+s.id+'"]');
+    if(!amtEl) continue;
+    var amount = parseInt(amtEl.value) || 0, ov = taxEl.value === '' ? null : parseInt(taxEl.value);
+    if(!(amount > 0)){
+      delete _bonusState.items[s.id];
+      ['soc','tax','net'].forEach(function(k){ document.getElementById('bz-'+k+'-'+s.id).textContent = '-'; });
+      continue;
+    }
+    var st = ctx.staff.find(function(x){ return x.id === s.id; }) || s;
+    var prev = await bonusPrevNet(st, pd);
+    var r = computeBonusData({ staff: st, amount: amount, payDate: pd, prevNet: prev.net, ytdHealthStd: bonusYtdHealthStd(s.id, pd),
+      tables: ctx.tables, taxKou: ctx.taxKou, taxOtsu: ctx.taxOtsu, overrideTax: ov });
+    var res = Object.assign({}, r); delete res.staff;
+    res.prevWorkYear = prev.workYear; res.prevWorkMonth = prev.workMonth;
+    _bonusState.items[s.id] = { amount: amount, override_tax: ov, result: res, name: s.name, staff_number: s.staff_number || '' };
+    document.getElementById('bz-soc-'+s.id).textContent = formatCurrency(r.socialIns);
+    document.getElementById('bz-tax-'+s.id).innerHTML = formatCurrency(r.tax) + '<div style="font-size:.66rem;color:var(--text-muted);">' +
+      (r.taxMethod==='rate' ? '算出率 '+r.taxRate.toFixed(3)+'%' : r.taxMethod==='monthly' ? '月額表で計算' : '手入力') + '</div>';
+    document.getElementById('bz-net-'+s.id).textContent = formatCurrency(r.netPay);
+    sum.amount += amount; sum.soc += r.socialIns; sum.tax += r.tax; sum.net += r.netPay; sum.n++;
+  }
+  document.getElementById('bonusTotal').innerHTML = sum.n ? (sum.n+'名　支給合計 <strong>'+formatCurrency(sum.amount)+'</strong>　社会保険料 '+formatCurrency(sum.soc)+'　所得税 '+formatCurrency(sum.tax)+'　差引支給額 <strong style="color:var(--accent);">'+formatCurrency(sum.net)+'</strong>') : '賞与額を入力してください';
+}
+async function saveBonus(){
+  var pd = document.getElementById('bonusPayDate').value, title = document.getElementById('bonusTitle').value.trim() || '賞与';
+  if(!pd){ showToast('支給日を入力してください','error'); return; }
+  await calcBonusAll();
+  if(!Object.keys(_bonusState.items).length){ showToast('賞与額を入力してください','error'); return; }
+  var exists = (window._bonusList||[]).find(function(b){ return b.id === pd; });
+  if(exists && _bonusState.id !== pd && !confirmAction(_ymdJP(pd)+'支給の賞与はすでにあります。上書きしますか？')) return;
+  try {
+    if(_bonusState.id && _bonusState.id !== pd) await DB.deleteBonus(_bonusState.id);
+    await DB.saveBonus(pd, { pay_date: pd, title: title, items: _bonusState.items, saved_at: new Date().toISOString() });
+  } catch(e){ showToast('保存に失敗しました: '+e.message,'error'); return; }
+  showToast('賞与を保存しました');
+  var list = await DB.getBonuses().catch(function(){ return []; });
+  list.sort(function(a,b){ return a.id < b.id ? 1 : -1; });
+  window._bonusList = list; _bonusState.id = pd;
+  var sel = document.getElementById('bonusSelect');
+  sel.innerHTML = '<option value="">＋ 新しい賞与を作成</option>' + list.map(function(b){ return '<option value="'+b.id+'">'+_ymdJP(b.pay_date)+'支給　'+(b.title||'賞与')+'</option>'; }).join('');
+  sel.value = pd;
+  document.getElementById('btnBonusDelete').style.display = 'inline-flex';
+}
+async function deleteBonus(){
+  if(!_bonusState.id) return;
+  if(!confirmAction(_ymdJP(_bonusState.id)+'支給の賞与を削除します。よろしいですか？')) return;
+  await DB.deleteBonus(_bonusState.id);
+  showToast('削除しました');
+  await openBonusModal();
+}
+// 賞与明細書
+function buildBonusSlipHtml(staff, item, title, settings){
+  var r = item.result, pd = r.payDate, py = Number(pd.slice(0,4)), pm = Number(pd.slice(5,7)), pdd = Number(pd.slice(8,10));
+  var h = '<div class="ps-wrap">';
+  h += '<div class="ps-company">'+((settings&&settings.company)||'合同会社エニクック')+'</div>';
+  h += '<div class="ps-title">'+py+'年　'+(title||'賞与')+'明細書</div>';
+  h += '<div class="ps-meta"><div class="ps-meta-left"><span class="ps-emp">（'+(staff.staff_number||'-')+'）'+staff.name+'　様</span></div>'+
+       '<div class="ps-meta-right">支給日：令和'+(py-2018)+'年'+pm+'月'+pdd+'日</div></div>';
+  h += '<table class="ps-table"><tr class="ps-section-header"><th colspan="2">支　給</th><th colspan="2">控　除</th><th colspan="2">その他</th></tr>';
+  var pay = [['賞与', numFmt(r.amount)]];
+  var ded = [['健康保険料', numFmt(r.health)], ['介護保険料', r.nursingCare>0?numFmt(r.nursingCare):'―'], ['厚生年金保険', numFmt(r.pension)], ['子育て支援金', numFmt(r.childSupport)], ['雇用保険料', numFmt(r.empIns)], ['所得税', numFmt(r.tax)]];
+  var oth = [['標準賞与額', numFmt(r.stdBonus)], ['社会保険計', numFmt(r.socialIns)], ['課税対象額', numFmt(r.taxBase)],
+             ['税額表', (r.taxType==='otsu'?'乙欄':'甲欄')], ['扶養人数', (r.dependents||0)+'人'], ['算出率', r.taxMethod==='rate' ? r.taxRate.toFixed(3)+'%' : r.taxMethod==='monthly' ? '月額表' : '-']];
+  for(var i = 0; i < 6; i++){
+    var a = pay[i]||['',''], b = ded[i]||['',''], c = oth[i]||['',''];
+    h += '<tr class="ps-row"><td class="ps-label">'+a[0]+'</td><td class="ps-val">'+a[1]+'</td><td class="ps-label">'+b[0]+'</td><td class="ps-val">'+b[1]+'</td><td class="ps-label" style="font-size:.72rem;">'+c[0]+'</td><td class="ps-val" style="font-size:.72rem;">'+c[1]+'</td></tr>';
+  }
+  h += '<tr class="ps-total-row"><td class="ps-label ps-total-label">支給合計</td><td class="ps-val ps-total-val">'+numFmt(r.amount)+'</td><td class="ps-label ps-total-label">控除合計</td><td class="ps-val ps-total-val">'+numFmt(r.totalDeduction)+'</td><td class="ps-label"></td><td class="ps-val"></td></tr></table>';
+  h += '<div class="ps-bottom"><div class="ps-bottom-block"><div class="ps-bottom-label">支給額合計</div><div class="ps-bottom-val">'+numFmt(r.amount)+'</div></div>'+
+       '<div class="ps-bottom-block"><div class="ps-bottom-label">控除合計額</div><div class="ps-bottom-val">'+numFmt(r.totalDeduction)+'</div></div>'+
+       '<div class="ps-bottom-block ps-net"><div class="ps-bottom-label">差引支給額</div><div class="ps-bottom-val ps-net-val">'+numFmt(r.netPay)+'</div></div></div>';
+  var note = (settings && settings.note) || 'いつも有難うございます。';
+  if(note) h += '<div class="ps-note">'+note+'</div>';
+  h += '</div>';
+  return h;
+}
+async function _bonusSlipList(onlyId){
+  await calcBonusAll();
+  var settings = await getPayslipSettings(), title = document.getElementById('bonusTitle').value.trim() || '賞与';
+  return (_bonusState.staff||[]).filter(function(s){ return _bonusState.items[s.id] && (!onlyId || s.id === onlyId); })
+    .map(function(s){ return buildBonusSlipHtml(s, _bonusState.items[s.id], title, settings); });
+}
+async function showBonusSlip(staffId){
+  var list = await _bonusSlipList(staffId);
+  if(!list.length){ showToast('賞与額を入力してください','error'); return; }
+  document.getElementById('payslipNew').innerHTML = list[0];
+  document.getElementById('payslipOld').innerHTML = '';
+  document.getElementById('payslipWorkDaysBar').style.display = 'none';
+  switchPayslip('new');
+  openModal('payslipModal');
+}
+async function printBonusSlips(perPage){
+  var list = await _bonusSlipList(null);
+  openPayslipPrint(list, perPage, (document.getElementById('bonusTitle').value || '賞与') + '明細書');
 }
 
 // 給与明細の印刷用スタイル

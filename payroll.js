@@ -176,6 +176,112 @@ function ledgerFromPayslip(d){
   };
 }
 
+// ============================================================
+// 賞与
+// ============================================================
+// 令和8年分 賞与に対する源泉徴収税額の算出率の表（国税庁）
+//   [率(%), 甲欄 扶養0〜7人の「以上」の金額（千円）, 乙欄の「以上」（千円、該当なしは null）]
+//   前月の社会保険料等控除後の給与等の金額で引く。毎年、国税庁の表で確認すること
+var BONUS_RATE_TABLE = [
+  [0.000,  [0,0,0,0,0,0,0,0], null],
+  [2.042,  [82,107,143,181,218,251,284,317], null],
+  [4.084,  [94,250,276,300,300,304,343,383], null],
+  [6.126,  [260,289,321,354,387,412,438,463], null],
+  [8.168,  [309,346,377,405,431,457,483,508], null],
+  [10.210, [342,373,400,424,452,479,505,529], 0],
+  [12.252, [372,401,426,452,477,503,527,552], null],
+  [14.294, [402,430,457,484,509,531,553,578], null],
+  [16.336, [433,463,492,517,540,564,589,614], null],
+  [18.378, [520,520,525,550,577,604,630,657], null],
+  [20.420, [605,621,636,651,666,681,697,708], 224],
+  [22.462, [684,705,728,751,774,798,821,845], null],
+  [24.504, [715,739,764,788,813,838,862,887], null],
+  [26.546, [752,778,804,830,856,881,907,933], null],
+  [28.588, [795,821,848,876,903,930,957,985], null],
+  [30.630, [854,882,910,938,966,994,1022,1051], 295],
+  [32.672, [922,952,983,1013,1044,1074,1104,1135], null],
+  [35.735, [1318,1342,1367,1391,1416,1440,1464,1489], null],
+  [38.798, [1521,1526,1526,1538,1555,1555,1555,1583], 527],
+  [41.861, [2621,2645,2669,2693,2716,2740,2764,2788], null],
+  [45.945, [3495,3527,3559,3590,3622,3654,3685,3717], 1118]
+];
+var BONUS_RATE_TABLE_YEAR = 2026;
+function bonusTaxRate(prevNet, dependents, taxType){
+  var k = Math.floor((prevNet || 0) / 1000), rate = 0;
+  if(taxType === 'otsu'){
+    BONUS_RATE_TABLE.forEach(function(r){ if(r[2] !== null && k >= r[2]) rate = r[0]; });
+    return rate;
+  }
+  var d = Math.min(Math.max(parseInt(dependents) || 0, 0), 7);
+  BONUS_RATE_TABLE.forEach(function(r){ if(k >= r[1][d]) rate = r[0]; });
+  return rate;
+}
+// 料率（0.01%単位）を保険料額表の行から割り出す
+function insRateBp(row){
+  var emp = Number(row && row.employee) || 0, std = Number(row && row.standard) || 0;
+  return (emp && std) ? Math.round(emp * 2 / std * 10000) : 0;
+}
+// 賞与1人分の計算
+// p = { staff, amount, payDate:'YYYY-MM-DD', prevNet(前月の社会保険料等控除後の給与・無ければ0),
+//       ytdHealthStd(同じ年度に支給済みの標準賞与額の合計), tables, taxKou, taxOtsu, overrideTax(数値なら手入力) }
+function computeBonusData(p){
+  var staff = p.staff, t = p.tables || {}, amount = Math.max(0, Math.floor(Number(p.amount) || 0));
+  var py = Number(p.payDate.slice(0,4)), pm = Number(p.payDate.slice(5,7));
+  var pensionRow = resolveGradeRow(t.pension, staff.pension_grade_id, staff.pension_grade_no);
+  var childRow   = resolveGradeRow(t.childSupport, staff.child_support_grade_id, staff.child_support_grade_no);
+  var hGrade     = resolveHealthGradeNo(staff, t.health, t.healthNursing);
+  var hRow  = hGrade ? (t.health||[]).find(function(r){ return Number(r.grade) === hGrade; }) : null;
+  var hnRow = hGrade ? (t.healthNursing||[]).find(function(r){ return Number(r.grade) === hGrade; }) : null;
+  var nursingOn = staff.birthdate ? nursingAppliesForMonth(staff.birthdate, py, pm) : staff.health_table_type === 'health_nursing';
+
+  // 標準賞与額：1,000円未満切り捨て。健康保険は年度（4月〜翌3月）累計573万円、厚生年金は1回150万円が上限
+  var stdBonus = Math.floor(amount / 1000) * 1000;
+  var healthStd = hRow ? Math.min(stdBonus, Math.max(0, 5730000 - (p.ytdHealthStd || 0))) : 0;
+  var pensionStd = pensionRow ? Math.min(stdBonus, 1500000) : 0;
+  var hBp = insRateBp(hRow), hnBp = insRateBp(hnRow), csBp = insRateBp(childRow), pBp = insRateBp(pensionRow);
+  var hSen = healthStd * hBp / 200, csSen = childRow ? healthStd * csBp / 200 : 0;
+  var childSupport = childRow ? roundHalfDownSen(csSen) : 0;
+  var health = hRow ? roundHalfDownSen(hSen + csSen) - childSupport : 0;
+  var nursingCare = (nursingOn && hnRow && hRow) ? Math.max(0, roundHalfDownSen(healthStd * (hnBp - hBp) / 200)) : 0;
+  var pension = pensionRow ? roundHalfDownSen(pensionStd * pBp / 200) : 0;
+  var empIns = calcEmploymentInsurance(amount, staff.employment_insurance);
+  var socialIns = health + nursingCare + pension + childSupport + empIns;
+  var taxBase = Math.max(0, amount - socialIns);
+
+  // 所得税
+  var taxType = staff.tax_type === 'otsu' ? 'otsu' : 'kou', deps = staff.dependents || 0;
+  var prev = Math.max(0, p.prevNet || 0), rate = null, method, tax;
+  if(typeof p.overrideTax === 'number' && !isNaN(p.overrideTax)){
+    tax = Math.max(0, Math.floor(p.overrideTax)); method = 'manual';
+  } else if(prev <= 0 || taxBase > prev * 10){
+    // 前月の給与が無い、または賞与が前月給与の10倍超：月額表で計算（賞与の1/6＋前月給与）
+    var rows = taxType === 'otsu' ? p.taxOtsu : p.taxKou;
+    var t1 = calcTax(Math.floor(taxBase / 6) + prev, rows, taxType, deps), t0 = calcTax(prev, rows, taxType, deps);
+    tax = Math.max(0, (t1 - t0) * 6); method = 'monthly';
+  } else {
+    rate = bonusTaxRate(prev, deps, taxType);
+    tax = Math.floor(taxBase * Math.round(rate * 1000) / 100000); method = 'rate'; // 率は0.001%単位の整数で計算（小数の誤差を防ぐ）
+  }
+  var totalDeduction = socialIns + tax;
+  return {
+    staff: staff, amount: amount, payDate: p.payDate, stdBonus: stdBonus, healthStd: healthStd, pensionStd: pensionStd,
+    health: health, nursingCare: nursingCare, pension: pension, childSupport: childSupport, empIns: empIns,
+    socialIns: socialIns, taxBase: taxBase, prevNet: prev, taxType: taxType, dependents: deps,
+    taxRate: rate, taxMethod: method, tax: tax, totalDeduction: totalDeduction, netPay: amount - totalDeduction
+  };
+}
+// 賞与を賃金台帳の1列分の形にする
+function ledgerFromBonus(b, title){
+  return {
+    isBonus: true, bonusTitle: title || '賞与', payDate: b.payDate, periodStart: b.payDate, periodEnd: b.payDate,
+    workDays: 0, workMins: 0, overtimeMins: 0, holidayMins: 0, nightMins: 0, leaveDays: 0, leaveMins: 0, wages: [],
+    grossPay: 0, bonusAmount: b.amount, basicLabel: '基本給', leavePay: 0, commuteTaxFree: 0, commuteTaxable: 0, contributionBonus: 0,
+    payItems: [], totalPay: b.amount, taxablePay: b.amount, nontaxablePay: 0,
+    health: b.health, nursingCare: b.nursingCare, pension: b.pension, childSupport: b.childSupport, empIns: b.empIns,
+    socialIns: b.socialIns, tax: b.tax, dedItems: [], totalDeduction: b.totalDeduction, netPay: b.netPay
+  };
+}
+
 // 保険料額表の1行から、本人負担額（折半額）を銭単位で求める
 // 表の金額は「.5円」を丸めた値のことがあるため、料率（0.01%単位）を割り出して計算し直す
 function insHalfSen(row){
@@ -447,7 +553,7 @@ if (typeof module !== 'undefined') {
     getMonthlyWorkMinutes: getMonthlyWorkMinutes, calcLeaveBalance: calcLeaveBalance,
     computePayslipData: computePayslipData, monthEndStr: monthEndStr,
     leaveGrantDates: leaveGrantDates, leaveGrantDaysFor: leaveGrantDaysFor, evaluateLeaveGrant: evaluateLeaveGrant, addMonthsStr: addMonthsStr,
-    ledgerFromPayslip: ledgerFromPayslip,
+    ledgerFromPayslip: ledgerFromPayslip, computeBonusData: computeBonusData, bonusTaxRate: bonusTaxRate, ledgerFromBonus: ledgerFromBonus,
     calcAverageDailyWage: calcAverageDailyWage, leavePayByAverage: leavePayByAverage, monthLeaveSummary: monthLeaveSummary,
     wageAt: wageAt, salaryAt: salaryAt, payValueAt: payValueAt, insHalfSen: insHalfSen, roundHalfDownSen: roundHalfDownSen };
 }

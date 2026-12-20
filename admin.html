@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="theme-color" content="#ff7043">
-  <link rel="stylesheet" href="admin.css?v=20261209">
+  <link rel="stylesheet" href="admin.css?v=20261220">
   <style>
     .collapsible-header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);cursor:pointer;user-select:none;margin-bottom:4px;transition:background .15s}
     .collapsible-header:hover{background:#ffe9dc}
@@ -199,6 +199,7 @@
           <button class="btn btn-secondary" onclick="openMonthlyInputModal()">✏️ 月次入力</button>
         <button class="btn btn-secondary" onclick="syncAllPayroll()">🔄 全員の明細を更新</button>
         <button class="btn btn-secondary" onclick="openPayslipPrintModal()">🖨️ 明細を印刷</button>
+        <button class="btn btn-secondary" onclick="openBonusModal()">🎁 賞与</button>
         <button class="btn btn-secondary" onclick="openLedgerModal()">📒 賃金台帳</button>
         <button class="btn btn-success" id="btnConfirmPayroll" onclick="confirmPayroll()" style="display:none;">🔒 給与を確定する</button>
         <button class="btn btn-danger" id="btnUnconfirmPayroll" onclick="unconfirmPayroll()" style="display:none;">🔓 確定を解除する</button>
@@ -785,6 +786,38 @@
     </div>
   </div>
 
+  <!-- モーダル: 賞与 -->
+  <div class="modal-overlay" id="bonusModal">
+    <div class="modal-card modal-wide" style="max-width:980px;width:min(980px,96vw);">
+      <div class="modal-header">
+        <h3 class="modal-title">🎁 賞与</h3>
+        <button class="modal-close" onclick="closeModal('bonusModal')">✕</button>
+      </div>
+      <div class="form-grid" style="grid-template-columns:2fr 1fr 1fr;">
+        <div class="form-group"><label class="form-label">賞与を選ぶ</label><select id="bonusSelect" class="form-input" onchange="loadBonusForm(this.value)"></select></div>
+        <div class="form-group"><label class="form-label">支給日</label><input type="date" id="bonusPayDate" class="form-input" onchange="onBonusDateChange()"></div>
+        <div class="form-group"><label class="form-label">名称</label><input type="text" id="bonusTitle" class="form-input" placeholder="冬季賞与"></div>
+      </div>
+      <div class="table-scroll" style="margin-top:12px;max-height:52vh;overflow:auto;">
+        <table class="data-table">
+          <thead><tr><th>スタッフ</th><th>賞与額（円）</th><th>所得税<br><span style="font-size:.66rem;font-weight:400;">空欄＝自動</span></th><th>社会保険料</th><th>所得税</th><th>差引支給額</th><th>明細</th></tr></thead>
+          <tbody id="bonusTableBody"></tbody>
+        </table>
+      </div>
+      <p id="bonusTotal" style="font-size:.85rem;margin-top:10px;"></p>
+      <p style="font-size:.72rem;color:var(--text-muted);margin-top:6px;line-height:1.6;">
+        社会保険料は標準賞与額（1,000円未満切り捨て。健康保険は年度で累計573万円、厚生年金は1回150万円が上限）から計算します。雇用保険料は賞与額にかかります。<br>
+        所得税は「前月の給与（社会保険料等を引いた額）」と扶養人数から令和8年分の算出率の表で計算します。前月の給与がない人や、賞与が前月給与の10倍を超える人は月額表で計算します。
+      </p>
+      <div class="modal-footer" style="flex-wrap:wrap;">
+        <button class="btn btn-secondary" id="btnBonusDelete" onclick="deleteBonus()" style="margin-right:auto;color:var(--danger);">🗑️ 削除</button>
+        <button class="btn btn-secondary" onclick="printBonusSlips(2)">🖨️ 明細（1枚に2名）</button>
+        <button class="btn btn-secondary" onclick="printBonusSlips(1)">🖨️ 明細（1枚に1名）</button>
+        <button class="btn btn-success" onclick="saveBonus()">💾 保存</button>
+      </div>
+    </div>
+  </div>
+
   <!-- モーダル: 賃金台帳 -->
   <div class="modal-overlay" id="ledgerModal">
     <div class="modal-card" style="max-width:520px;">
@@ -1026,12 +1059,12 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
-  <script src="config.js?v=20261209"></script>
-  <script src="utils.js?v=20261209"></script>
-  <script src="holidays.js?v=20261209"></script>
-  <script src="demo-data.js?v=20261209"></script>
-  <script src="payroll.js?v=20261209"></script>
-  <script src="admin.js?v=20261209"></script>
+  <script src="config.js?v=20261220"></script>
+  <script src="utils.js?v=20261220"></script>
+  <script src="holidays.js?v=20261220"></script>
+  <script src="demo-data.js?v=20261220"></script>
+  <script src="payroll.js?v=20261220"></script>
+  <script src="admin.js?v=20261220"></script>
   <script>
     if (DEMO_MODE) { document.getElementById('demoBanner').style.display='block'; initDemoData(); }
     initAuth();

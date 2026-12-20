@@ -387,6 +387,21 @@ const DB = {
     await getDB().collection('payroll_confirmed').doc(`${year}_${month}`).delete();
   },
 
+  // 賞与（ドキュメントID＝支給日 YYYY-MM-DD）
+  async getBonuses() {
+    if (DEMO_MODE) { const m = JSON.parse(localStorage.getItem('bonuses') || '{}'); return Object.keys(m).map(k => ({ id: k, ...m[k] })); }
+    const snap = await getDB().collection('bonuses').get();
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  },
+  async saveBonus(id, data) {
+    if (DEMO_MODE) { const m = JSON.parse(localStorage.getItem('bonuses') || '{}'); m[id] = data; localStorage.setItem('bonuses', JSON.stringify(m)); return; }
+    await getDB().collection('bonuses').doc(id).set(data);
+  },
+  async deleteBonus(id) {
+    if (DEMO_MODE) { const m = JSON.parse(localStorage.getItem('bonuses') || '{}'); delete m[id]; localStorage.setItem('bonuses', JSON.stringify(m)); return; }
+    await getDB().collection('bonuses').doc(id).delete();
+  },
+
   async getEmpInsRates() {
     const key = 'emp_ins_rates';
     if (DEMO_MODE) return JSON.parse(localStorage.getItem(key) || '[]');
