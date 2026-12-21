@@ -1679,7 +1679,7 @@ async function onBonusDateChange(){
 async function rebuildBonusTable(){
   var pd = document.getElementById('bonusPayDate').value;
   var tb = document.getElementById('bonusTableBody');
-  if(!pd){ tb.innerHTML = '<tr><td colspan="7" class="empty-cell">支給日を入力してください</td></tr>'; return; }
+  if(!pd){ tb.innerHTML = '<tr><td colspan="8" class="empty-cell">支給日を入力してください</td></tr>'; return; }
   var py = Number(pd.slice(0,4)), pm = Number(pd.slice(5,7));
   var staff = (await DB.getStaff()).filter(function(s){ return s.type !== 'contract' && (isEmployedInMonth(s, py, pm) || _bonusState.items[s.id]); })
     .sort(function(a,b){ return (parseInt(a.staff_number)||9999) - (parseInt(b.staff_number)||9999); });
@@ -1690,8 +1690,9 @@ async function rebuildBonusTable(){
       '<td><input type="number" class="bonus-amount" data-sid="'+s.id+'" min="0" step="1000" value="'+(it.amount||'')+'" placeholder="0" oninput="scheduleBonusCalc()" style="width:120px;text-align:right;"></td>'+
       '<td><input type="number" class="bonus-tax" data-sid="'+s.id+'" min="0" value="'+(it.override_tax!=null?it.override_tax:'')+'" placeholder="自動" oninput="scheduleBonusCalc()" style="width:90px;text-align:right;"></td>'+
       '<td id="bz-soc-'+s.id+'" style="text-align:right;">-</td><td id="bz-tax-'+s.id+'" style="text-align:right;">-</td><td id="bz-net-'+s.id+'" style="text-align:right;font-weight:900;color:var(--accent);">-</td>'+
+      '<td><textarea class="bonus-note" data-sid="'+s.id+'" rows="1" placeholder="個別の備考" style="width:170px;min-height:34px;font-size:.78rem;padding:6px 8px;border:1.5px solid var(--border);border-radius:10px;resize:vertical;">'+_bonusNoteHtml(it.note||'').replace(/<br>/g,'\n')+'</textarea></td>'+
       '<td><button class="btn-sm btn-edit" onclick="showBonusSlip(\''+s.id+'\')">📄</button></td></tr>';
-  }).join('') || '<tr><td colspan="7" class="empty-cell">対象のスタッフがいません</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="empty-cell">対象のスタッフがいません</td></tr>';
   await calcBonusAll();
 }
 var _bonusCalcTimer = null;
@@ -1745,7 +1746,8 @@ async function calcBonusAll(){
       tables: ctx.tables, taxKou: ctx.taxKou, taxOtsu: ctx.taxOtsu, overrideTax: ov });
     var res = Object.assign({}, r); delete res.staff;
     res.prevWorkYear = prev.workYear; res.prevWorkMonth = prev.workMonth;
-    _bonusState.items[s.id] = { amount: amount, override_tax: ov, result: res, name: s.name, staff_number: s.staff_number || '' };
+    var noteEl = document.querySelector('.bonus-note[data-sid="'+s.id+'"]');
+    _bonusState.items[s.id] = { amount: amount, override_tax: ov, note: noteEl ? noteEl.value : '', result: res, name: s.name, staff_number: s.staff_number || '' };
     document.getElementById('bz-soc-'+s.id).textContent = formatCurrency(r.socialIns);
     document.getElementById('bz-tax-'+s.id).innerHTML = formatCurrency(r.tax) + '<div style="font-size:.66rem;color:var(--text-muted);">' +
       (r.taxMethod==='rate' ? '算出率 '+r.taxRate.toFixed(3)+'%' : r.taxMethod==='monthly' ? '月額表で計算' : '手入力') + '</div>';
@@ -1803,7 +1805,8 @@ function buildBonusSlipHtml(staff, item, title, settings){
        '<div class="ps-bottom-block"><div class="ps-bottom-label">控除合計額</div><div class="ps-bottom-val">'+numFmt(r.totalDeduction)+'</div></div>'+
        '<div class="ps-bottom-block ps-net"><div class="ps-bottom-label">差引支給額</div><div class="ps-bottom-val ps-net-val">'+numFmt(r.netPay)+'</div></div></div>';
   var note = (settings && settings.bonusNote != null) ? settings.bonusNote : ((settings && settings.note) || 'いつも有難うございます。');
-  if(String(note).trim()) h += '<div class="ps-note">'+_bonusNoteHtml(note)+'</div>';
+  var notes = [String(note).trim(), String(item.note || '').trim()].filter(function(x){ return x; });
+  if(notes.length) h += '<div class="ps-note">'+notes.map(_bonusNoteHtml).join('<br>')+'</div>';
   h += '</div>';
   return h;
 }

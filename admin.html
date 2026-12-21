@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="theme-color" content="#ff7043">
-  <link rel="stylesheet" href="admin.css?v=20261221b">
+  <link rel="stylesheet" href="admin.css?v=20261221c">
   <style>
     .collapsible-header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);cursor:pointer;user-select:none;margin-bottom:4px;transition:background .15s}
     .collapsible-header:hover{background:#ffe9dc}
@@ -788,7 +788,7 @@
 
   <!-- モーダル: 賞与 -->
   <div class="modal-overlay" id="bonusModal">
-    <div class="modal-card modal-wide" style="max-width:980px;width:min(980px,96vw);">
+    <div class="modal-card modal-wide" style="max-width:1120px;width:min(1120px,96vw);">
       <div class="modal-header">
         <h3 class="modal-title">🎁 賞与</h3>
         <button class="modal-close" onclick="closeModal('bonusModal')">✕</button>
@@ -798,10 +798,10 @@
         <div class="form-group"><label class="form-label">支給日</label><input type="date" id="bonusPayDate" class="form-input" onchange="onBonusDateChange()"></div>
         <div class="form-group"><label class="form-label">名称</label><input type="text" id="bonusTitle" class="form-input" placeholder="冬季賞与"></div>
       </div>
-      <div class="form-group" style="margin-top:8px;"><label class="form-label">備考（賞与明細書に記載されます）</label><textarea id="bonusNote" class="form-input" rows="2" placeholder="例：いつも有難うございます。"></textarea></div>
+      <div class="form-group" style="margin-top:8px;"><label class="form-label">備考（全員の賞与明細書に記載されます。一人ずつの備考は下の表の「個別の備考」へ）</label><textarea id="bonusNote" class="form-input" rows="2" placeholder="例：いつも有難うございます。"></textarea></div>
       <div class="table-scroll" style="margin-top:12px;max-height:52vh;overflow:auto;">
         <table class="data-table">
-          <thead><tr><th>スタッフ</th><th>賞与額（円）</th><th>所得税<br><span style="font-size:.66rem;font-weight:400;">空欄＝自動</span></th><th>社会保険料</th><th>所得税</th><th>差引支給額</th><th>明細</th></tr></thead>
+          <thead><tr><th>スタッフ</th><th>賞与額（円）</th><th>所得税<br><span style="font-size:.66rem;font-weight:400;">空欄＝自動</span></th><th>社会保険料</th><th>所得税</th><th>差引支給額</th><th>個別の備考</th><th>明細</th></tr></thead>
           <tbody id="bonusTableBody"></tbody>
         </table>
       </div>
@@ -1060,12 +1060,12 @@
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
-  <script src="config.js?v=20261221b"></script>
-  <script src="utils.js?v=20261221b"></script>
-  <script src="holidays.js?v=20261221b"></script>
-  <script src="demo-data.js?v=20261221b"></script>
-  <script src="payroll.js?v=20261221b"></script>
-  <script src="admin.js?v=20261221b"></script>
+  <script src="config.js?v=20261221c"></script>
+  <script src="utils.js?v=20261221c"></script>
+  <script src="holidays.js?v=20261221c"></script>
+  <script src="demo-data.js?v=20261221c"></script>
+  <script src="payroll.js?v=20261221c"></script>
+  <script src="admin.js?v=20261221c"></script>
   <script>
     if (DEMO_MODE) { document.getElementById('demoBanner').style.display='block'; initDemoData(); }
     initAuth();
