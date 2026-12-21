@@ -242,7 +242,8 @@ function computeBonusData(p){
   var hSen = healthStd * hBp / 200, csSen = childRow ? healthStd * csBp / 200 : 0;
   var childSupport = childRow ? roundHalfDownSen(csSen) : 0;
   var health = hRow ? roundHalfDownSen(hSen + csSen) - childSupport : 0;
-  var nursingCare = (nursingOn && hnRow && hRow) ? Math.max(0, roundHalfDownSen(healthStd * (hnBp - hBp) / 200)) : 0;
+  // 介護保険料：健康保険＋介護保険（＋子育て支援金）を合算して端数処理し、健康保険分を引いた残り（給与計算ソフトと同じ）
+  var nursingCare = (nursingOn && hnRow && hRow) ? Math.max(0, roundHalfDownSen(healthStd * hnBp / 200 + csSen) - roundHalfDownSen(hSen + csSen)) : 0;
   var pension = pensionRow ? roundHalfDownSen(pensionStd * pBp / 200) : 0;
   var empIns = calcEmploymentInsurance(amount, staff.employment_insurance);
   var socialIns = health + nursingCare + pension + childSupport + empIns;
