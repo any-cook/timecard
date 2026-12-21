@@ -1475,7 +1475,7 @@ async function buildLedgerFor(staff, payYear){
   bonuses.forEach(function(b){
     var it = b.items && b.items[staff.id];
     if(!it || !it.result || !(it.amount > 0)) return;
-    cols.push({ isBonus: true, label: (b.title||'賞与'), payDate: b.pay_date, data: ledgerFromBonus(Object.assign({ payDate: b.pay_date, amount: it.amount }, it.result), b.title), source: 'bonus' });
+    cols.push({ isBonus: true, label: _bonusTitleOf(b), payDate: b.pay_date, data: ledgerFromBonus(Object.assign({ payDate: b.pay_date, amount: it.amount }, it.result), _bonusTitleOf(b)), source: 'bonus' });
   });
   return cols;
 }
@@ -1646,13 +1646,15 @@ async function downloadLedgerCsv(){
 // ============================================================
 var _bonusState = null; // { id, payDate, title, staff:[], items:{sid:{amount, override_tax, result}}, prevCache:{} }
 function _ymdStr(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
-function _defaultBonusTitle(ds){ var m = Number(ds.slice(5,7)); return (m >= 10 || m <= 2) ? '冬季賞与' : (m >= 5 && m <= 8 ? '夏季賞与' : '賞与'); }
+function _defaultBonusTitle(ds){ return '賞与'; }
+function _bonusTitleOf(b){ var t = (b && b.title) || '賞与'; return (t === '冬季賞与' || t === '夏季賞与') ? '賞与' : t; }
+function _bonusNoteHtml(t){ return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>'); }
 async function openBonusModal(){
   var list = await DB.getBonuses().catch(function(){ return []; });
   list.sort(function(a,b){ return a.id < b.id ? 1 : -1; });
   window._bonusList = list;
   var sel = document.getElementById('bonusSelect');
-  sel.innerHTML = '<option value="">＋ 新しい賞与を作成</option>' + list.map(function(b){ return '<option value="'+b.id+'">'+_ymdJP(b.pay_date)+'支給　'+(b.title||'賞与')+'</option>'; }).join('');
+  sel.innerHTML = '<option value="">＋ 新しい賞与を作成</option>' + list.map(function(b){ return '<option value="'+b.id+'">'+_ymdJP(b.pay_date)+'支給　'+_bonusTitleOf(b)+'</option>'; }).join('');
   sel.value = '';
   openModal('bonusModal');
   await loadBonusForm('');
@@ -1661,7 +1663,9 @@ async function loadBonusForm(id){
   var b = id ? (window._bonusList||[]).find(function(x){ return x.id === id; }) : null;
   var pd = b ? b.pay_date : (function(){ var t = new Date(); var d = new Date(t.getFullYear(), t.getMonth(), 10); if(d < t) d = new Date(t.getFullYear(), t.getMonth()+1, 10); return _ymdStr(d); })();
   document.getElementById('bonusPayDate').value = pd;
-  document.getElementById('bonusTitle').value = b ? (b.title||'賞与') : _defaultBonusTitle(pd);
+  document.getElementById('bonusTitle').value = b ? _bonusTitleOf(b) : _defaultBonusTitle(pd);
+  var ps = await getPayslipSettings().catch(function(){ return {}; });
+  document.getElementById('bonusNote').value = (b && b.note != null) ? b.note : ((ps && ps.note) || 'いつも有難うございます。');
   document.getElementById('btnBonusDelete').style.display = b ? 'inline-flex' : 'none';
   _bonusState = { id: id || null, items: JSON.parse(JSON.stringify((b && b.items) || {})), prevCache: {} };
   await rebuildBonusTable();
@@ -1759,14 +1763,14 @@ async function saveBonus(){
   if(exists && _bonusState.id !== pd && !confirmAction(_ymdJP(pd)+'支給の賞与はすでにあります。上書きしますか？')) return;
   try {
     if(_bonusState.id && _bonusState.id !== pd) await DB.deleteBonus(_bonusState.id);
-    await DB.saveBonus(pd, { pay_date: pd, title: title, items: _bonusState.items, saved_at: new Date().toISOString() });
+    await DB.saveBonus(pd, { pay_date: pd, title: title, note: document.getElementById('bonusNote').value, items: _bonusState.items, saved_at: new Date().toISOString() });
   } catch(e){ showToast('保存に失敗しました: '+e.message,'error'); return; }
   showToast('賞与を保存しました');
   var list = await DB.getBonuses().catch(function(){ return []; });
   list.sort(function(a,b){ return a.id < b.id ? 1 : -1; });
   window._bonusList = list; _bonusState.id = pd;
   var sel = document.getElementById('bonusSelect');
-  sel.innerHTML = '<option value="">＋ 新しい賞与を作成</option>' + list.map(function(b){ return '<option value="'+b.id+'">'+_ymdJP(b.pay_date)+'支給　'+(b.title||'賞与')+'</option>'; }).join('');
+  sel.innerHTML = '<option value="">＋ 新しい賞与を作成</option>' + list.map(function(b){ return '<option value="'+b.id+'">'+_ymdJP(b.pay_date)+'支給　'+_bonusTitleOf(b)+'</option>'; }).join('');
   sel.value = pd;
   document.getElementById('btnBonusDelete').style.display = 'inline-flex';
 }
@@ -1798,14 +1802,14 @@ function buildBonusSlipHtml(staff, item, title, settings){
   h += '<div class="ps-bottom"><div class="ps-bottom-block"><div class="ps-bottom-label">支給額合計</div><div class="ps-bottom-val">'+numFmt(r.amount)+'</div></div>'+
        '<div class="ps-bottom-block"><div class="ps-bottom-label">控除合計額</div><div class="ps-bottom-val">'+numFmt(r.totalDeduction)+'</div></div>'+
        '<div class="ps-bottom-block ps-net"><div class="ps-bottom-label">差引支給額</div><div class="ps-bottom-val ps-net-val">'+numFmt(r.netPay)+'</div></div></div>';
-  var note = (settings && settings.note) || 'いつも有難うございます。';
-  if(note) h += '<div class="ps-note">'+note+'</div>';
+  var note = (settings && settings.bonusNote != null) ? settings.bonusNote : ((settings && settings.note) || 'いつも有難うございます。');
+  if(String(note).trim()) h += '<div class="ps-note">'+_bonusNoteHtml(note)+'</div>';
   h += '</div>';
   return h;
 }
 async function _bonusSlipList(onlyId){
   await calcBonusAll();
-  var settings = await getPayslipSettings(), title = document.getElementById('bonusTitle').value.trim() || '賞与';
+  var settings = Object.assign({}, await getPayslipSettings(), { bonusNote: document.getElementById('bonusNote').value }), title = document.getElementById('bonusTitle').value.trim() || '賞与';
   return (_bonusState.staff||[]).filter(function(s){ return _bonusState.items[s.id] && (!onlyId || s.id === onlyId); })
     .map(function(s){ return buildBonusSlipHtml(s, _bonusState.items[s.id], title, settings); });
 }
