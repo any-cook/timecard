@@ -1794,8 +1794,7 @@ function buildBonusSlipHtml(staff, item, title, settings){
   h += '<table class="ps-table"><tr class="ps-section-header"><th colspan="2">支　給</th><th colspan="2">控　除</th><th colspan="2">その他</th></tr>';
   var pay = [['賞与', numFmt(r.amount)]];
   var ded = [['健康保険料', numFmt(r.health)], ['介護保険料', r.nursingCare>0?numFmt(r.nursingCare):'―'], ['厚生年金保険', numFmt(r.pension)], ['子育て支援金', numFmt(r.childSupport)], ['雇用保険料', numFmt(r.empIns)], ['所得税', numFmt(r.tax)]];
-  var oth = [['標準賞与額', numFmt(r.stdBonus)], ['社会保険計', numFmt(r.socialIns)], ['課税対象額', numFmt(r.taxBase)],
-             ['税額表', (r.taxType==='otsu'?'乙欄':'甲欄')], ['扶養人数', (r.dependents||0)+'人']];
+  var oth = [['標準賞与額', numFmt(r.stdBonus)], ['社会保険計', numFmt(r.socialIns)], ['課税対象額', numFmt(r.taxBase)]];
   for(var i = 0; i < 6; i++){
     var a = pay[i]||['',''], b = ded[i]||['',''], c = oth[i]||['',''];
     h += '<tr class="ps-row"><td class="ps-label">'+a[0]+'</td><td class="ps-val">'+a[1]+'</td><td class="ps-label">'+b[0]+'</td><td class="ps-val">'+b[1]+'</td><td class="ps-label" style="font-size:.72rem;">'+c[0]+'</td><td class="ps-val" style="font-size:.72rem;">'+c[1]+'</td></tr>';
