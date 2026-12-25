@@ -1936,7 +1936,7 @@ async function openPayslipPrintModal(){
   box.innerHTML = items.map(function(it){
     return '<label class="print-staff-item"><input type="checkbox" class="print-staff-chk" value="'+it.id+'" checked> '+it.name+'</label>';
   }).join('');
-  document.getElementById('printModalTitle').textContent = year+'年'+month+'月勤務分の給与明細を印刷';
+  document.getElementById('printModalTitle').textContent = year+'年'+month+'月勤務分（'+(month===12?(year+1)+'年1':month+1)+'月支給）の給与明細を印刷';
   updatePrintCount();
   openModal('payslipPrintModal');
 }
